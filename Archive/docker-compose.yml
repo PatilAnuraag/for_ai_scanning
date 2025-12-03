@@ -1,0 +1,185 @@
+# Naviksha AI Backend - Docker Compose Setup
+#
+# SERVICES:
+# - MongoDB: Database for storing users, careers, tests, reports
+# - Naviksha Backend: Spring Boot API server
+# - Mongo Express: Optional web UI for MongoDB management
+#
+# USAGE:
+# Start all services: docker-compose up --build
+# Start in background: docker-compose up -d --build
+# Stop services: docker-compose down
+# View logs: docker-compose logs -f naviksha-backend
+# Access MongoDB UI: http://localhost:8081 (admin/pass)
+#
+# ENVIRONMENT VARIABLES:
+# Create .env file with required variables (see .env.example)
+# - JWT_SECRET: Strong secret for JWT token signing
+# - ADMIN_SECRET: Secret for admin access
+# 
+# PORTS:
+# - 4000: Naviksha Backend API
+# - 27017: MongoDB (for external connections)
+# - 8081: Mongo Express Web UI (optional)
+
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongo:
+    image: mongo:6.0
+    container_name: naviksha-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password
+      MONGO_INITDB_DATABASE: naviksha
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+    networks:
+      - naviksha-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/naviksha --quiet
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Naviksha Backend API
+  naviksha-backend:
+    build: 
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: naviksha-backend
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      MONGO_URI: mongodb+srv://ainaviksha_db_user:gHV1FANEjzVAsMBP@naviksha.kwnahck.mongodb.net/naviksha?retryWrites=true&w=majority
+      JWT_SECRET: ${JWT_SECRET:-naviksha-super-secret-key-change-in-production-this-is-a-very-long-secret-key-for-jwt-hs512-algorithm-requirement}
+      ADMIN_SECRET: ${ADMIN_SECRET:-admin-secret-123}
+      PORT: 4000
+      AI_SERVICE_URL: http://ai-report-service:8000
+      # PDF_SERVICE_URL: http://pdf-service:5100
+      PUPPETEER_MS_URL: http://puppeteer-ms:5200
+      # Email Configuration
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-true}
+      EMAIL_FROM: ${EMAIL_FROM:-naviksha@example.com}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Naviksha AI}
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    ports:
+      - "4000:4000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - naviksha-network
+    volumes:
+      - ./backend/logs:/var/log/naviksha
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # AI Report Generation Service
+  ai-report-service:
+    build:
+      context: .
+      dockerfile: ai-report-service/Dockerfile
+    container_name: ai-report-service
+    restart: unless-stopped
+    environment:
+      AI_SERVICE_URL: http://ai-report-service:8000
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AI_MODEL_PROVIDER: ${AI_MODEL_PROVIDER:-openai}
+      AI_MODEL_NAME: ${AI_MODEL_NAME:-gpt-5-mini-2025-08-07}
+      PORT: 8000
+      HOST: 0.0.0.0
+    ports:
+      - "8000:8000"
+    networks:
+      - naviksha-network
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  # Puppeteer PDF Generation Service
+  # puppeteer-ms:
+  #   build:
+  #     context: .
+  #     dockerfile: puppeteer-ms/Dockerfile
+  #   container_name: puppeteer-ms
+  #   restart: unless-stopped
+  #   environment:
+  #     PORT: 5200
+  #   ports:
+  #     - "5200:5200"
+  #   networks:
+  #     - naviksha-network
+  #   healthcheck:
+  #     test: ["CMD", "node", "-e", "require('http').get('http://localhost:5200/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 30s
+
+  # PDF Generation Service (Node.js - uses same jsPDF logic as frontend)
+  # pdf-service:
+  #   build:
+  #     context: .
+  #     dockerfile: pdf-service/Dockerfile
+  #   container_name: pdf-service
+  #   restart: unless-stopped
+  #   environment:
+  #     PORT: 5100
+  #   ports:
+  #     - "5100:5100"
+  #   networks:
+  #     - naviksha-network
+  #   healthcheck:
+  #     test: ["CMD", "node", "-e", "require('http').get('http://localhost:5100/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 30s
+
+  # Optional: MongoDB Web UI
+  # mongo-express:
+  #   image: mongo-express:latest
+  #   container_name: naviksha-mongo-express
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8081:8081"
+  #   environment:
+  #     ME_CONFIG_MONGODB_ADMINUSERNAME: admin
+  #     ME_CONFIG_MONGODB_ADMINPASSWORD: password
+  #     ME_CONFIG_MONGODB_URL: mongodb://admin:password@mongo:27017/
+  #     ME_CONFIG_BASICAUTH_USERNAME: admin
+  #     ME_CONFIG_BASICAUTH_PASSWORD: pass
+  #   depends_on:
+  #     - mongo
+  #   networks:
+  #     - naviksha-network
+
+volumes:
+  mongo_data:
+    driver: local
+  mongo_config:
+    driver: local
+
+networks:
+  naviksha-network:
+    driver: bridge
+
+# Development overrides
+# Create docker-compose.override.yml for local development settings
